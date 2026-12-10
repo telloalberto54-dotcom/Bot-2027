@@ -1,722 +1,6 @@
-#!/usr/bin/env python3
-# Genera el proyecto Android completo del bot. Un solo archivo, sin dependencias.
-import os, sys
-
-ROOT = "dlsbot"
-PKG = "app/src/main/java/com/venice/dlsbot"
-
-FILES = {}
-
-FILES["settings.gradle.kts"] = r"""
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-rootProject.name = "dlsbot"
-include(":app")
-"""
-
-FILES["build.gradle.kts"] = r"""
-plugins {
-    id("com.android.application") version "8.5.2" apply false
-    id("org.jetbrains.kotlin.android") version "2.0.20" apply false
-}
-"""
-
-FILES["gradle.properties"] = r"""
-org.gradle.jvmargs=-Xmx2048m
-android.useAndroidX=true
-android.nonTransitiveRClass=true
-"""
-
-FILES["app/build.gradle.kts"] = r"""
-plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-}
-
-android {
-    namespace = "com.venice.dlsbot"
-    compileSdk = 34
-    defaultConfig {
-        applicationId = "com.venice.dlsbot"
-        minSdk = 29
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
-    }
-    buildTypes { release { isMinifyEnabled = false } }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions { jvmTarget = "17" }
-}
-
-dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-}
-"""
-
-FILES["app/src/main/AndroidManifest.xml"] = r"""<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-
-    <application
-        android:allowBackup="true"
-        android:label="DLS Bot"
-        android:theme="@style/Theme.AppCompat.NoActionBar"
-        android:supportsRtl="true">
-
-        <activity android:name=".MainActivity" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <service
-            android:name=".BotService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
-        <service
-            android:name=".BotAccessibility"
-            android:exported="true"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
-    </application>
-</manifest>
-"""
-
-FILES["app/src/main/res/xml/accessibility_service_config.xml"] = r"""<?xml version="1.0" encoding="utf-8"?>
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
-    android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault"
-    android:canPerformGestures="true"
-    android:notificationTimeout="100" />
-"""
-
-FILES["app/src/main/res/layout/activity_main.xml"] = r"""<?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
-
-    <LinearLayout
-        android:orientation="vertical"
-        android:padding="20dp"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <TextView
-            android:text="DLS Bot"
-            android:textSize="26sp"
-            android:textStyle="bold"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
-
-        <TextView
-            android:text="1) Accesibilidad  2) Superponer  3) Calibrar  4) RUN"
-            android:paddingTop="8dp"
-            android:paddingBottom="18dp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
-
-        <Button android:id="@+id/btnAccess" android:text="1. Activar accesibilidad"
-            android:layout_width="match_parent" android:layout_height="wrap_content" />
-        <Button android:id="@+id/btnOverlay" android:text="2. Permitir superposición"
-            android:layout_width="match_parent" android:layout_height="wrap_content" />
-        <Button android:id="@+id/btnCal" android:text="3. Calibrar marcas"
-            android:layout_width="match_parent" android:layout_height="wrap_content" />
-        <Button android:id="@+id/btnRun" android:text="4. RUN"
-            android:layout_width="match_parent" android:layout_height="wrap_content" />
-        <Button android:id="@+id/btnStop" android:text="Parar"
-            android:layout_width="match_parent" android:layout_height="wrap_content" />
-
-        <TextView
-            android:paddingTop="18dp"
-            android:text="Calibrar: elige JOY, A, B, C, MINI1, MINI2 y SAFE y toca donde va cada una. MINI1 arriba-izquierda del minimapa, MINI2 abajo-derecha. SAFE es el centro de la pantalla."
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-    </LinearLayout>
-</ScrollView>
-"""
-
-FILES[PKG + "/All.kt"] = r"""
-package com.venice.dlsbot
-
-import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
-import android.annotation.SuppressLint
-import android.app.Activity
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Service
-import android.content.Context
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.ImageReader
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
-import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
-import android.provider.Settings
-import android.util.DisplayMetrics
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
-import android.widget.Button
-import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import kotlin.math.abs
-import kotlin.math.hypot
-
-class Region(val left: Int, val top: Int, val right: Int, val bottom: Int) {
-    fun w() = right - left
-    fun h() = bottom - top
-}
-
-class Store(ctx: Context) {
-    private val p = ctx.getSharedPreferences("bot", Context.MODE_PRIVATE)
-    var screenW = 1080
-    var screenH = 1920
-    var w = 540
-    var h = 960
-    var shootGate = 0.72f
-    val teamLo = floatArrayOf(0f, 140f, 110f)
-    val teamHi = floatArrayOf(12f, 255f, 255f)
-    val ballLo = floatArrayOf(0f, 0f, 205f)
-    val ballHi = floatArrayOf(180f, 45f, 255f)
-    val keys = listOf("JOY", "A", "B", "C", "MINI1", "MINI2", "SAFE")
-    private val marks = LinkedHashMap<String, Pair<Float, Float>>()
-
-    init {
-        for (k in keys) {
-            val v = p.getString("m_" + k, null) ?: continue
-            val s = v.split(",")
-            if (s.size == 2) marks[k] = s[0].toFloat() to s[1].toFloat()
-        }
-        shootGate = p.getFloat("gate", 0.72f)
-    }
-
-    fun mark(k: String): Pair<Float, Float>? = marks[k]
-
-    fun set(k: String, nx: Float, ny: Float) {
-        marks[k] = nx to ny
-        p.edit().putString("m_" + k, nx.toString() + "," + ny.toString()).apply()
-    }
-
-    fun complete(): Boolean {
-        for (k in keys) if (!marks.containsKey(k)) return false
-        return true
-    }
-
-    fun point(k: String): Pair<Float, Float> {
-        val m = marks[k] ?: (0.5f to 0.5f)
-        return (m.first * screenW) to (m.second * screenH)
-    }
-
-    fun region(): Region? {
-        val a = marks["MINI1"] ?: return null
-        val b = marks["MINI2"] ?: return null
-        val l = (minOf(a.first, b.first) * w).toInt()
-        val t = (minOf(a.second, b.second) * h).toInt()
-        val r = (maxOf(a.first, b.first) * w).toInt()
-        val bo = (maxOf(a.second, b.second) * h).toInt()
-        if (r - l < 20 || bo - t < 20) return null
-        return Region(l, t, r, bo)
-    }
-}
-
-class Vision {
-    private val hsv = FloatArray(3)
-
-    private fun hit(px: Int, lo: FloatArray, hi: FloatArray): Boolean {
-        Color.RGBToHSV(Color.red(px), Color.green(px), Color.blue(px), hsv)
-        return hsv[0] >= lo[0] && hsv[0] <= hi[0] &&
-            hsv[1] >= lo[1] && hsv[1] <= hi[1] &&
-            hsv[2] >= lo[2] && hsv[2] <= hi[2]
-    }
-
-    fun blobs(bmp: Bitmap, roi: Region, lo: FloatArray, hi: FloatArray, minArea: Int): List<Pair<Float, Float>> {
-        val bw = roi.w()
-        val bh = roi.h()
-        if (bw <= 0 || bh <= 0) return emptyList()
-        val mask = BooleanArray(bw * bh)
-        var x = 0
-        while (x < bw) {
-            var y = 0
-            while (y < bh) {
-                val px = bmp.getPixel(roi.left + x, roi.top + y)
-                if (hit(px, lo, hi)) mask[y * bw + x] = true
-                y += 2
-            }
-            x += 2
-        }
-        val seen = BooleanArray(bw * bh)
-        val out = ArrayList<Pair<Float, Float>>()
-        val stack = ArrayDeque<Int>()
-        for (i in mask.indices) {
-            if (!mask[i] || seen[i]) continue
-            stack.clear()
-            stack.addLast(i)
-            seen[i] = true
-            var n = 0
-            var sx = 0
-            var sy = 0
-            while (stack.isNotEmpty()) {
-                val c = stack.removeLast()
-                val cx = c % bw
-                val cy = c / bw
-                n++
-                sx += cx
-                sy += cy
-                for (d in DIRS) {
-                    val nx = cx + d[0]
-                    val ny = cy + d[1]
-                    if (nx in 0 until bw && ny in 0 until bh) {
-                        val ni = ny * bw + nx
-                        if (mask[ni] && !seen[ni]) {
-                            seen[ni] = true
-                            stack.addLast(ni)
-                        }
-                    }
-                }
-            }
-            if (n >= minArea) out.add((roi.left + sx / n.toFloat()) to (roi.top + sy / n.toFloat()))
-        }
-        return out
-    }
-
-    companion object {
-        private val DIRS = arrayOf(intArrayOf(1, 0), intArrayOf(-1, 0), intArrayOf(0, 1), intArrayOf(0, -1))
-        fun dist(a: Pair<Float, Float>, b: Pair<Float, Float>) = hypot(a.first - b.first, a.second - b.second)
-    }
-}
-
-class BotAccessibility : AccessibilityService() {
-
-    companion object {
-        @Volatile var instance: BotAccessibility? = null
-    }
-
-    override fun onServiceConnected() {
-        instance = this
-    }
-
-    override fun onDestroy() {
-        instance = null
-        super.onDestroy()
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-
-    override fun onInterrupt() {}
-
-    fun drag(x: Float, y: Float, dx: Float, dy: Float, ms: Long) {
-        val path = Path()
-        path.moveTo(x, y)
-        path.lineTo(x + dx, y + dy)
-        val stroke = GestureDescription.StrokeDescription(path, 0, ms)
-        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
-    }
-
-    fun tap(x: Float, y: Float) = drag(x, y, 0f, 0f, 55)
-}
-
-@SuppressLint("ViewConstructor")
-class Hud(ctx: Context, private val store: Store, private val onDone: () -> Unit) : View(ctx) {
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.YELLOW
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-    }
-    private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
-    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 34f
-    }
-    private var pending: String? = null
-    private val barW = 150f
-    private val itemH = 80f
-
-    override fun onSizeChanged(w: Int, h: Int, o: Int, n: Int) {
-        store.screenW = w
-        store.screenH = h
-    }
-
-    override fun onDraw(c: Canvas) {
-        c.drawRect(0f, 0f, barW, itemH * store.keys.size, back)
-        store.keys.forEachIndexed { i, k ->
-            c.drawText(k, 20f, itemH * i + 54f, txt)
-        }
-        store.keys.forEach { k ->
-            val m = store.mark(k) ?: return@forEach
-            c.drawCircle(m.first * width, m.second * height, 30f, ring)
-        }
-        val msg = pending?.let { "Toca donde va: " + it } ?: "Elige una marca de la izquierda"
-        c.drawText(msg, barW + 20f, 50f, txt)
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.action != MotionEvent.ACTION_DOWN) return true
-        if (e.x < barW) {
-            val i = (e.y / itemH).toInt()
-            if (i in store.keys.indices) {
-                pending = store.keys[i]
-                invalidate()
-            }
-            return true
-        }
-        val k = pending ?: return true
-        store.set(k, e.x / width, e.y / height)
-        pending = null
-        invalidate()
-        if (store.complete()) onDone()
-        return true
-    }
-}
-
-class BotService : Service() {
-
-    private lateinit var store: Store
-    private val vision = Vision()
-    private lateinit var handler: Handler
-    private var projection: MediaProjection? = null
-    private var display: VirtualDisplay? = null
-    private var reader: ImageReader? = null
-    private var running = false
-    private val prev = IntArray(400)
-    private var lastChange = 0L
-    private var lastMatch = 0L
-    private var level = 0
-    private var bmpW = 640
-    private var bmpH = 360
-    private var screenW = 1280
-    private var screenH = 720
-
-    override fun onBind(i: Intent?): IBinder? = null
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        store = Store(this)
-        handler = Handler(Looper.getMainLooper())
-        val code = intent?.getIntExtra("code", 0) ?: 0
-        @Suppress("DEPRECATION")
-        val data = intent?.getParcelableExtra<Intent>("data") ?: return START_NOT_STICKY
-        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projection = mgr.getMediaProjection(code, data)
-        MainActivity.removeOverlay()
-        startForeground(1, notification())
-        setUp()
-        lastChange = System.currentTimeMillis()
-        lastMatch = System.currentTimeMillis()
-        running = true
-        handler.post(loop)
-        return START_NOT_STICKY
-    }
-
-    private fun setUp() {
-        val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
-        screenW = dm.widthPixels
-        screenH = dm.heightPixels
-        bmpW = screenW / 2
-        bmpH = screenH / 2
-        store.screenW = screenW
-        store.screenH = screenH
-        store.w = bmpW
-        store.h = bmpH
-        reader = ImageReader.newInstance(bmpW, bmpH, PixelFormat.RGBA_8888, 2)
-        display = projection?.createVirtualDisplay(
-            "cap", bmpW, bmpH, dm.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null
-        )
-    }
-
-    private fun frame(): Bitmap? {
-        val img = reader?.acquireLatestImage() ?: return null
-        try {
-            val p = img.planes[0]
-            p.buffer.rewind()
-            val pad = p.rowStride - p.pixelStride * img.width
-            val tmp = Bitmap.createBitmap(
-                img.width + pad / p.pixelStride, img.height, Bitmap.Config.ARGB_8888
-            )
-            tmp.copyPixelsFromBuffer(p.buffer)
-            return Bitmap.createBitmap(tmp, 0, 0, img.width, img.height)
-        } catch (t: Throwable) {
-            return null
-        } finally {
-            img.close()
-        }
-    }
-
-    private val loop = object : Runnable {
-        override fun run() {
-            if (!running) return
-            try {
-                tick()
-            } catch (t: Throwable) {
-                recover()
-            }
-            handler.postDelayed(this, 150)
-        }
-    }
-
-    private fun tick() {
-        val bmp = frame() ?: return
-        if (watchdog(bmp)) return
-        val mm = store.region() ?: return
-        val dots = vision.blobs(bmp, mm, store.teamLo, store.teamHi, 6)
-        val ball = vision.blobs(bmp, mm, store.ballLo, store.ballHi, 6).firstOrNull()
-
-        if (dots.size < 2) {
-            if (System.currentTimeMillis() - lastMatch > 9000) {
-                lastMatch = System.currentTimeMillis()
-                advanceMenu()
-            }
-            return
-        }
-        lastMatch = System.currentTimeMillis()
-        level = 0
-        play(dots, ball, mm)
-    }
-
-    private fun watchdog(bmp: Bitmap): Boolean {
-        var d = 0
-        for (i in 0 until 400) {
-            val x = (i % 20) * (bmp.width / 20)
-            val y = (i / 20) * (bmp.height / 20)
-            val g = bmp.getPixel(x, y) and 0xFF
-            d += abs(g - prev[i])
-            prev[i] = g
-        }
-        if (d / 400 > 4) lastChange = System.currentTimeMillis()
-        if (System.currentTimeMillis() - lastChange > 6000) {
-            lastChange = System.currentTimeMillis()
-            recover()
-            return true
-        }
-        return false
-    }
-
-    private fun play(dots: List<Pair<Float, Float>>, ball: Pair<Float, Float>?, mm: Region) {
-        val acc = BotAccessibility.instance ?: return
-        val mid = (mm.left + mm.right) / 2f
-        val gk = dots.minByOrNull { abs(it.first - mid) } ?: return
-        val dir = if (gk.first < mid) 1f else -1f
-        val joy = store.point("JOY")
-
-        fun hold(dx: Float, dy: Float, ms: Long) = acc.drag(joy.first, joy.second, dx, dy, ms)
-        fun press(k: String) {
-            val p = store.point(k)
-            acc.tap(p.first, p.second)
-        }
-
-        val mine = ball != null && dots.minOf { Vision.dist(ball, it) } < 26f
-
-        if (!mine && ball != null) {
-            press("B")
-            hold(if (ball.first > mid) 90f else -90f, -20f, 200)
-            return
-        }
-        if (ball == null) {
-            hold(dir * 120f, -25f, 230)
-            return
-        }
-        var depth = (ball.first - mm.left) / mm.w().toFloat()
-        if (dir > 0) depth = 1f - depth
-        if (depth > store.shootGate) {
-            hold(dir * 70f, -15f, 150)
-            press("A")
-        } else {
-            hold(dir * 120f, -10f, 230)
-        }
-    }
-
-    private fun advanceMenu() {
-        val acc = BotAccessibility.instance ?: return
-        val p = store.point("SAFE")
-        acc.tap(p.first, p.second)
-    }
-
-    private fun recover() {
-        val acc = BotAccessibility.instance ?: return
-        level++
-        val p = store.point("SAFE")
-        when (level) {
-            1 -> acc.tap(p.first, p.second)
-            2 -> {
-                acc.tap(p.first, p.second)
-                back()
-            }
-            3 -> {
-                repeat(3) { acc.tap(p.first, p.second) }
-                back()
-            }
-            else -> {
-                level = 0
-                back()
-                back()
-            }
-        }
-    }
-
-    private fun back() {
-        BotAccessibility.instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-    }
-
-    private fun notification(): Notification {
-        val ch = "bot"
-        val mgr = getSystemService(NotificationManager::class.java)
-        if (mgr.getNotificationChannel(ch) == null) {
-            mgr.createNotificationChannel(NotificationChannel(ch, "Bot", NotificationManager.IMPORTANCE_LOW))
-        }
-        val stop = PendingIntent.getService(
-            this, 0, Intent(this, BotService::class.java).setAction("STOP"),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        return Notification.Builder(this, ch)
-            .setContentTitle("DLS Bot activo")
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Parar", stop).build())
-            .build()
-    }
-
-    override fun onDestroy() {
-        running = false
-        display?.release()
-        reader?.close()
-        projection?.stop()
-        super.onDestroy()
-    }
-}
-
-class MainActivity : AppCompatActivity() {
-
-    companion object {
-        private var overlay: View? = null
-        private var wm: WindowManager? = null
-
-        fun removeOverlay() {
-            val v = overlay ?: return
-            try {
-                wm?.removeView(v)
-            } catch (t: Throwable) {
-            }
-            overlay = null
-        }
-    }
-
-    private lateinit var store: Store
-
-    private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK && r.data != null) {
-            val i = Intent(this, BotService::class.java)
-            i.putExtra("code", r.resultCode)
-            i.putExtra("data", r.data)
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-        } else {
-            toast("Captura denegada")
-        }
-    }
-
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        setContentView(R.layout.activity_main)
-        store = Store(this)
-
-        findViewById<Button>(R.id.btnAccess).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        findViewById<Button>(R.id.btnOverlay).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
-        }
-        findViewById<Button>(R.id.btnCal).setOnClickListener { toggleHud() }
-        findViewById<Button>(R.id.btnRun).setOnClickListener {
-            if (!Settings.canDrawOverlays(this)) {
-                toast("Falta el permiso de superposición")
-                return@setOnClickListener
-            }
-            if (BotAccessibility.instance == null) {
-                toast("Activa el servicio de accesibilidad")
-                return@setOnClickListener
-            }
-            if (store.region() == null) {
-                toast("Calibra primero las marcas")
-                return@setOnClickListener
-            }
-            val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection.launch(mgr.createScreenCaptureIntent())
-        }
-        findViewById<Button>(R.id.btnStop).setOnClickListener {
-            startService(Intent(this, BotService::class.java).setAction("STOP"))
-        }
-    }
-
-    private fun toggleHud() {
-        if (overlay != null) {
-            removeOverlay()
-            return
-        }
-        if (!Settings.canDrawOverlays(this)) {
-            toast("Concede el permiso de superposición")
-            return
-        }
-        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val v = Hud(this, store) { toast("Marcas guardadas") }
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
-        wm?.addView(v, lp)
-        overlay = v
-    }
-
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-}
-"""
-
-FILES[".github/workflows/build.yml"] = r"""
 name: build
 on: [push, workflow_dispatch]
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -729,53 +13,723 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - run: gradle assembleDebug --no-daemon
+
+      - name: generar proyecto
+        run: |
+          mkdir -p app/src/main/java/com/venice/dlsbot
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/layout
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "dlsbot"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.20" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.venice.dlsbot"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.venice.dlsbot"
+                  minSdk = 29
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildTypes { release { isMinifyEnabled = false } }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="DLS Bot"
+                  android:theme="@style/Theme.AppCompat.NoActionBar"
+                  android:supportsRtl="true">
+
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".BotService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
+
+                  <service
+                      android:name=".BotAccessibility"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/accessibility_service_config.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canPerformGestures="true"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <LinearLayout
+                  android:orientation="vertical"
+                  android:padding="20dp"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content">
+
+                  <TextView
+                      android:text="DLS Bot"
+                      android:textSize="26sp"
+                      android:textStyle="bold"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content" />
+
+                  <TextView
+                      android:text="1) Accesibilidad  2) Superponer  3) Calibrar  4) RUN"
+                      android:paddingTop="8dp"
+                      android:paddingBottom="18dp"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content" />
+
+                  <Button android:id="@+id/btnAccess" android:text="1. Activar accesibilidad"
+                      android:layout_width="match_parent" android:layout_height="wrap_content" />
+                  <Button android:id="@+id/btnOverlay" android:text="2. Permitir superposicion"
+                      android:layout_width="match_parent" android:layout_height="wrap_content" />
+                  <Button android:id="@+id/btnCal" android:text="3. Calibrar marcas"
+                      android:layout_width="match_parent" android:layout_height="wrap_content" />
+                  <Button android:id="@+id/btnRun" android:text="4. RUN"
+                      android:layout_width="match_parent" android:layout_height="wrap_content" />
+                  <Button android:id="@+id/btnStop" android:text="Parar"
+                      android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+                  <TextView
+                      android:paddingTop="18dp"
+                      android:text="Calibrar: elige JOY, A, B, C, MINI1, MINI2 y SAFE y toca donde va cada una. MINI1 arriba-izquierda del minimapa, MINI2 abajo-derecha. SAFE es el centro de la pantalla."
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content" />
+              </LinearLayout>
+          </ScrollView>
+          EOF
+
+          cat > app/src/main/java/com/venice/dlsbot/All.kt <<'EOF'
+          package com.venice.dlsbot
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.annotation.SuppressLint
+          import android.app.Activity
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.provider.Settings
+          import android.util.DisplayMetrics
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.Button
+          import android.widget.Toast
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import kotlin.math.abs
+          import kotlin.math.hypot
+
+          class Region(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+              fun w() = right - left
+              fun h() = bottom - top
+          }
+
+          class Store(ctx: Context) {
+              private val p = ctx.getSharedPreferences("bot", Context.MODE_PRIVATE)
+              var screenW = 1080
+              var screenH = 1920
+              var w = 540
+              var h = 960
+              var shootGate = 0.72f
+              val teamLo = floatArrayOf(0f, 140f, 110f)
+              val teamHi = floatArrayOf(12f, 255f, 255f)
+              val ballLo = floatArrayOf(0f, 0f, 205f)
+              val ballHi = floatArrayOf(180f, 45f, 255f)
+              val keys = listOf("JOY", "A", "B", "C", "MINI1", "MINI2", "SAFE")
+              private val marks = LinkedHashMap<String, Pair<Float, Float>>()
+
+              init {
+                  for (k in keys) {
+                      val v = p.getString("m_" + k, null) ?: continue
+                      val s = v.split(",")
+                      if (s.size == 2) marks[k] = s[0].toFloat() to s[1].toFloat()
+                  }
+                  shootGate = p.getFloat("gate", 0.72f)
+              }
+
+              fun mark(k: String): Pair<Float, Float>? = marks[k]
+
+              fun set(k: String, nx: Float, ny: Float) {
+                  marks[k] = nx to ny
+                  p.edit().putString("m_" + k, nx.toString() + "," + ny.toString()).apply()
+              }
+
+              fun complete(): Boolean {
+                  for (k in keys) if (!marks.containsKey(k)) return false
+                  return true
+              }
+
+              fun point(k: String): Pair<Float, Float> {
+                  val m = marks[k] ?: (0.5f to 0.5f)
+                  return (m.first * screenW) to (m.second * screenH)
+              }
+
+              fun region(): Region? {
+                  val a = marks["MINI1"] ?: return null
+                  val b = marks["MINI2"] ?: return null
+                  val l = (minOf(a.first, b.first) * w).toInt()
+                  val t = (minOf(a.second, b.second) * h).toInt()
+                  val r = (maxOf(a.first, b.first) * w).toInt()
+                  val bo = (maxOf(a.second, b.second) * h).toInt()
+                  if (r - l < 20 || bo - t < 20) return null
+                  return Region(l, t, r, bo)
+              }
+          }
+
+          class Vision {
+              private val hsv = FloatArray(3)
+
+              private fun hit(px: Int, lo: FloatArray, hi: FloatArray): Boolean {
+                  Color.RGBToHSV(Color.red(px), Color.green(px), Color.blue(px), hsv)
+                  return hsv[0] >= lo[0] && hsv[0] <= hi[0] &&
+                      hsv[1] >= lo[1] && hsv[1] <= hi[1] &&
+                      hsv[2] >= lo[2] && hsv[2] <= hi[2]
+              }
+
+              fun blobs(bmp: Bitmap, roi: Region, lo: FloatArray, hi: FloatArray, minArea: Int): List<Pair<Float, Float>> {
+                  val bw = roi.w()
+                  val bh = roi.h()
+                  if (bw <= 0 || bh <= 0) return emptyList()
+                  val mask = BooleanArray(bw * bh)
+                  var x = 0
+                  while (x < bw) {
+                      var y = 0
+                      while (y < bh) {
+                          val px = bmp.getPixel(roi.left + x, roi.top + y)
+                          if (hit(px, lo, hi)) mask[y * bw + x] = true
+                          y += 2
+                      }
+                      x += 2
+                  }
+                  val seen = BooleanArray(bw * bh)
+                  val out = ArrayList<Pair<Float, Float>>()
+                  val stack = ArrayDeque<Int>()
+                  for (i in mask.indices) {
+                      if (!mask[i] || seen[i]) continue
+                      stack.clear()
+                      stack.addLast(i)
+                      seen[i] = true
+                      var n = 0
+                      var sx = 0
+                      var sy = 0
+                      while (stack.isNotEmpty()) {
+                          val c = stack.removeLast()
+                          val cx = c % bw
+                          val cy = c / bw
+                          n++
+                          sx += cx
+                          sy += cy
+                          for (d in DIRS) {
+                              val nx = cx + d[0]
+                              val ny = cy + d[1]
+                              if (nx in 0 until bw && ny in 0 until bh) {
+                                  val ni = ny * bw + nx
+                                  if (mask[ni] && !seen[ni]) {
+                                      seen[ni] = true
+                                      stack.addLast(ni)
+                                  }
+                              }
+                          }
+                      }
+                      if (n >= minArea) out.add((roi.left + sx / n.toFloat()) to (roi.top + sy / n.toFloat()))
+                  }
+                  return out
+              }
+
+              companion object {
+                  private val DIRS = arrayOf(intArrayOf(1, 0), intArrayOf(-1, 0), intArrayOf(0, 1), intArrayOf(0, -1))
+                  fun dist(a: Pair<Float, Float>, b: Pair<Float, Float>) = hypot(a.first - b.first, a.second - b.second)
+              }
+          }
+
+          class BotAccessibility : AccessibilityService() {
+
+              companion object {
+                  @Volatile var instance: BotAccessibility? = null
+              }
+
+              override fun onServiceConnected() {
+                  instance = this
+              }
+
+              override fun onDestroy() {
+                  instance = null
+                  super.onDestroy()
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+              override fun onInterrupt() {}
+
+              fun drag(x: Float, y: Float, dx: Float, dy: Float, ms: Long) {
+                  val path = Path()
+                  path.moveTo(x, y)
+                  path.lineTo(x + dx, y + dy)
+                  val stroke = GestureDescription.StrokeDescription(path, 0, ms)
+                  dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+              }
+
+              fun tap(x: Float, y: Float) = drag(x, y, 0f, 0f, 55)
+          }
+
+          @SuppressLint("ViewConstructor")
+          class Hud(ctx: Context, private val store: Store, private val onDone: () -> Unit) : View(ctx) {
+              private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.YELLOW
+                  style = Paint.Style.STROKE
+                  strokeWidth = 4f
+              }
+              private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
+              private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.WHITE
+                  textSize = 34f
+              }
+              private var pending: String? = null
+              private val barW = 150f
+              private val itemH = 80f
+
+              override fun onSizeChanged(w: Int, h: Int, o: Int, n: Int) {
+                  store.screenW = w
+                  store.screenH = h
+              }
+
+              override fun onDraw(c: Canvas) {
+                  c.drawRect(0f, 0f, barW, itemH * store.keys.size, back)
+                  store.keys.forEachIndexed { i, k ->
+                      c.drawText(k, 20f, itemH * i + 54f, txt)
+                  }
+                  store.keys.forEach { k ->
+                      val m = store.mark(k) ?: return@forEach
+                      c.drawCircle(m.first * width, m.second * height, 30f, ring)
+                  }
+                  val msg = pending?.let { "Toca donde va: " + it } ?: "Elige una marca de la izquierda"
+                  c.drawText(msg, barW + 20f, 50f, txt)
+              }
+
+              @SuppressLint("ClickableViewAccessibility")
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  if (e.action != MotionEvent.ACTION_DOWN) return true
+                  if (e.x < barW) {
+                      val i = (e.y / itemH).toInt()
+                      if (i in store.keys.indices) {
+                          pending = store.keys[i]
+                          invalidate()
+                      }
+                      return true
+                  }
+                  val k = pending ?: return true
+                  store.set(k, e.x / width, e.y / height)
+                  pending = null
+                  invalidate()
+                  if (store.complete()) onDone()
+                  return true
+              }
+          }
+
+          class BotService : Service() {
+
+              private lateinit var store: Store
+              private val vision = Vision()
+              private lateinit var handler: Handler
+              private var projection: MediaProjection? = null
+              private var display: VirtualDisplay? = null
+              private var reader: ImageReader? = null
+              private var running = false
+              private val prev = IntArray(400)
+              private var lastChange = 0L
+              private var lastMatch = 0L
+              private var level = 0
+              private var bmpW = 640
+              private var bmpH = 360
+
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (intent?.action == "STOP") {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  store = Store(this)
+                  handler = Handler(Looper.getMainLooper())
+                  val code = intent?.getIntExtra("code", 0) ?: 0
+                  @Suppress("DEPRECATION")
+                  val data = intent?.getParcelableExtra<Intent>("data") ?: return START_NOT_STICKY
+                  val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  projection = mgr.getMediaProjection(code, data)
+                  MainActivity.removeOverlay()
+                  startForeground(1, notification())
+                  setUp()
+                  lastChange = System.currentTimeMillis()
+                  lastMatch = System.currentTimeMillis()
+                  running = true
+                  handler.post(loop)
+                  return START_NOT_STICKY
+              }
+
+              private fun setUp() {
+                  val dm = DisplayMetrics()
+                  @Suppress("DEPRECATION")
+                  (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
+                  bmpW = dm.widthPixels / 2
+                  bmpH = dm.heightPixels / 2
+                  store.screenW = dm.widthPixels
+                  store.screenH = dm.heightPixels
+                  store.w = bmpW
+                  store.h = bmpH
+                  reader = ImageReader.newInstance(bmpW, bmpH, PixelFormat.RGBA_8888, 2)
+                  display = projection?.createVirtualDisplay(
+                      "cap", bmpW, bmpH, dm.densityDpi,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null
+                  )
+              }
+
+              private fun frame(): Bitmap? {
+                  val img = reader?.acquireLatestImage() ?: return null
+                  try {
+                      val p = img.planes[0]
+                      p.buffer.rewind()
+                      val pad = p.rowStride - p.pixelStride * img.width
+                      val tmp = Bitmap.createBitmap(
+                          img.width + pad / p.pixelStride, img.height, Bitmap.Config.ARGB_8888
+                      )
+                      tmp.copyPixelsFromBuffer(p.buffer)
+                      return Bitmap.createBitmap(tmp, 0, 0, img.width, img.height)
+                  } catch (t: Throwable) {
+                      return null
+                  } finally {
+                      img.close()
+                  }
+              }
+
+              private val loop = object : Runnable {
+                  override fun run() {
+                      if (!running) return
+                      try {
+                          tick()
+                      } catch (t: Throwable) {
+                          recover()
+                      }
+                      handler.postDelayed(this, 150)
+                  }
+              }
+
+              private fun tick() {
+                  val bmp = frame() ?: return
+                  if (watchdog(bmp)) return
+                  val mm = store.region() ?: return
+                  val dots = vision.blobs(bmp, mm, store.teamLo, store.teamHi, 6)
+                  val ball = vision.blobs(bmp, mm, store.ballLo, store.ballHi, 6).firstOrNull()
+
+                  if (dots.size < 2) {
+                      if (System.currentTimeMillis() - lastMatch > 9000) {
+                          lastMatch = System.currentTimeMillis()
+                          advanceMenu()
+                      }
+                      return
+                  }
+                  lastMatch = System.currentTimeMillis()
+                  level = 0
+                  play(dots, ball, mm)
+              }
+
+              private fun watchdog(bmp: Bitmap): Boolean {
+                  var d = 0
+                  for (i in 0 until 400) {
+                      val x = (i % 20) * (bmp.width / 20)
+                      val y = (i / 20) * (bmp.height / 20)
+                      val g = bmp.getPixel(x, y) and 0xFF
+                      d += abs(g - prev[i])
+                      prev[i] = g
+                  }
+                  if (d / 400 > 4) lastChange = System.currentTimeMillis()
+                  if (System.currentTimeMillis() - lastChange > 6000) {
+                      lastChange = System.currentTimeMillis()
+                      recover()
+                      return true
+                  }
+                  return false
+              }
+
+              private fun play(dots: List<Pair<Float, Float>>, ball: Pair<Float, Float>?, mm: Region) {
+                  val acc = BotAccessibility.instance ?: return
+                  val mid = (mm.left + mm.right) / 2f
+                  val gk = dots.minByOrNull { abs(it.first - mid) } ?: return
+                  val dir = if (gk.first < mid) 1f else -1f
+                  val joy = store.point("JOY")
+
+                  fun hold(dx: Float, dy: Float, ms: Long) = acc.drag(joy.first, joy.second, dx, dy, ms)
+                  fun press(k: String) {
+                      val p = store.point(k)
+                      acc.tap(p.first, p.second)
+                  }
+
+                  val mine = ball != null && dots.minOf { Vision.dist(ball, it) } < 26f
+
+                  if (!mine && ball != null) {
+                      press("B")
+                      hold(if (ball.first > mid) 90f else -90f, -20f, 200)
+                      return
+                  }
+                  if (ball == null) {
+                      hold(dir * 120f, -25f, 230)
+                      return
+                  }
+                  var depth = (ball.first - mm.left) / mm.w().toFloat()
+                  if (dir > 0) depth = 1f - depth
+                  if (depth > store.shootGate) {
+                      hold(dir * 70f, -15f, 150)
+                      press("A")
+                  } else {
+                      hold(dir * 120f, -10f, 230)
+                  }
+              }
+
+              private fun advanceMenu() {
+                  val acc = BotAccessibility.instance ?: return
+                  val p = store.point("SAFE")
+                  acc.tap(p.first, p.second)
+              }
+
+              private fun recover() {
+                  val acc = BotAccessibility.instance ?: return
+                  level++
+                  val p = store.point("SAFE")
+                  when (level) {
+                      1 -> acc.tap(p.first, p.second)
+                      2 -> {
+                          acc.tap(p.first, p.second)
+                          back()
+                      }
+                      3 -> {
+                          repeat(3) { acc.tap(p.first, p.second) }
+                          back()
+                      }
+                      else -> {
+                          level = 0
+                          back()
+                          back()
+                      }
+                  }
+              }
+
+              private fun back() {
+                  BotAccessibility.instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+              }
+
+              private fun notification(): Notification {
+                  val ch = "bot"
+                  val mgr = getSystemService(NotificationManager::class.java)
+                  if (mgr.getNotificationChannel(ch) == null) {
+                      mgr.createNotificationChannel(NotificationChannel(ch, "Bot", NotificationManager.IMPORTANCE_LOW))
+                  }
+                  val stop = PendingIntent.getService(
+                      this, 0, Intent(this, BotService::class.java).setAction("STOP"),
+                      PendingIntent.FLAG_IMMUTABLE
+                  )
+                  return Notification.Builder(this, ch)
+                      .setContentTitle("DLS Bot activo")
+                      .setSmallIcon(android.R.drawable.ic_media_play)
+                      .setOngoing(true)
+                      .addAction(Notification.Action.Builder(null, "Parar", stop).build())
+                      .build()
+              }
+
+              override fun onDestroy() {
+                  running = false
+                  display?.release()
+                  reader?.close()
+                  projection?.stop()
+                  super.onDestroy()
+              }
+          }
+
+          class MainActivity : AppCompatActivity() {
+
+              companion object {
+                  private var overlay: View? = null
+                  private var wm: WindowManager? = null
+
+                  fun removeOverlay() {
+                      val v = overlay ?: return
+                      try {
+                          wm?.removeView(v)
+                      } catch (t: Throwable) {
+                      }
+                      overlay = null
+                  }
+              }
+
+              private lateinit var store: Store
+
+              private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+                  if (r.resultCode == Activity.RESULT_OK && r.data != null) {
+                      val i = Intent(this, BotService::class.java)
+                      i.putExtra("code", r.resultCode)
+                      i.putExtra("data", r.data)
+                      if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                  } else {
+                      toast("Captura denegada")
+                  }
+              }
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  setContentView(R.layout.activity_main)
+                  store = Store(this)
+
+                  findViewById<Button>(R.id.btnAccess).setOnClickListener {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+                  findViewById<Button>(R.id.btnOverlay).setOnClickListener {
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
+                  }
+                  findViewById<Button>(R.id.btnCal).setOnClickListener { toggleHud() }
+                  findViewById<Button>(R.id.btnRun).setOnClickListener {
+                      if (!Settings.canDrawOverlays(this)) {
+                          toast("Falta el permiso de superposicion")
+                          return@setOnClickListener
+                      }
+                      if (BotAccessibility.instance == null) {
+                          toast("Activa el servicio de accesibilidad")
+                          return@setOnClickListener
+                      }
+                      if (store.region() == null) {
+                          toast("Calibra primero las marcas")
+                          return@setOnClickListener
+                      }
+                      val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                      projection.launch(mgr.createScreenCaptureIntent())
+                  }
+                  findViewById<Button>(R.id.btnStop).setOnClickListener {
+                      startService(Intent(this, BotService::class.java).setAction("STOP"))
+                  }
+              }
+
+              private fun toggleHud() {
+                  if (overlay != null) {
+                      removeOverlay()
+                      return
+                  }
+                  if (!Settings.canDrawOverlays(this)) {
+                      toast("Concede el permiso de superposicion")
+                      return
+                  }
+                  wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  val v = Hud(this, store) { toast("Marcas guardadas") }
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  wm?.addView(v, lp)
+                  overlay = v
+              }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+          }
+          EOF
+
+      - name: compilar
+        run: gradle assembleDebug --no-daemon --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-"""
-
-FILES["README.md"] = r"""
-# DLS Bot
-
-Bot de accesibilidad para DLS. Sin root. Captura con MediaProjection, toques con
-dispatchGesture, detección de color en Kotlin puro.
-
-## Compilar sin Android Studio
-
-1. Crea un repo en GitHub y sube esta carpeta.
-2. Ve a Actions, abre "build", pulsa Run workflow.
-3. Descarga el artefacto `app-debug` y saca el APK.
-
-## Compilar en local
-
-Abre la carpeta en Android Studio y Build > Build APK.
-
-## Uso
-
-1. Instala el APK.
-2. Activa el servicio de accesibilidad de DLS Bot.
-3. Concede el permiso de superposición.
-4. Calibra las marcas: JOY, A, B, C, MINI1, MINI2, SAFE.
-5. Abre DLS 27 en un partido y pulsa RUN.
-
-MINI1 es la esquina superior izquierda del minimapa y MINI2 la inferior derecha.
-SAFE es el centro de la pantalla. Si tu equipación no es roja, cambia teamLo y
-teamHi en Store (HSV 0-180, 0-255, 0-255).
-"""
-
-def main():
-    if os.path.exists(ROOT):
-        print("Ya existe la carpeta", ROOT)
-        sys.exit(1)
-    for path, content in FILES.items():
-        full = os.path.join(ROOT, path)
-        os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w", encoding="utf-8") as f:
-            f.write(content.lstrip("\n"))
-    print("Proyecto creado en", ROOT)
-    print("Siguiente: cd", ROOT, "y compila con Android Studio o sube a GitHub y usa Actions.")
-
-if __name__ == "__main__":
-    main()
